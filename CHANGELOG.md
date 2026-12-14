@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- Bump vite to 8.4.3 (via lockfile refresh) to fix CVE-2026-140097 / GHSA-p4f5-76q4-ffq7 in the dev server (WYREAI-2194).
+
 ### Fixed
 - **Region hosts corrected.** The `AsiaPacific` region pointed at `app.ap.action1.com`, which does
   not exist — the name is NXDOMAIN and is absent from Action1's official OpenAPI `servers` list,
