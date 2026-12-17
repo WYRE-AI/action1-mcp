@@ -1,7 +1,7 @@
 {
   "name": "@wyre-ai/action1-mcp",
   "version": "0.1.0",
-  "description": "Action1 MCP server — patch management, endpoint inventory, and policy automation for Claude",
+  "description": "Action1 MCP server \u2014 patch management, endpoint inventory, and policy automation for Claude",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -69,5 +69,8 @@
   },
   "publishConfig": {
     "registry": "https://npm.pkg.github.com"
+  },
+  "overrides": {
+    "tar@^7.0.0": "^7.5.24"
   }
 }
