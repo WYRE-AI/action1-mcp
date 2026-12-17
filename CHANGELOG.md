@@ -62,3 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - OAuth 2.0 client-credentials auth, region-aware (NorthAmerica / Europe / AsiaPacific / Australia).
 - Stdio + Streamable HTTP transports. Gateway-mode credential isolation via AsyncLocalStorage.
 - MCPB manifest + Dockerfile + GHCR publishing via semantic-release.
+
+### Changed
+
+- Release images are now signed with cosign keyless signing (Sigstore, GitHub OIDC), by digest. The release workflow pin moves to `WYRE-AI/reusable-workflows@4c8ca03`, and the caller grants `actions: read` where it was missing. See "Verifying the image" in the README.
+
