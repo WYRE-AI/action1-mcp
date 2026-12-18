@@ -9,6 +9,10 @@ COPY . .
 RUN npm run build
 
 FROM node:26-alpine AS runner
+
+# Pull patched busybox (1.38.0-r13+) for CVE-2026-124747, CVE-2026-38753,
+# CVE-2026-38755 and CVE-2025-60876; the node:26-alpine base still ships 1.38.0-r9
+RUN apk upgrade --no-cache busybox busybox-binsh
 LABEL io.modelcontextprotocol.server.name="io.github.WYRE-AI/action1-mcp"
 WORKDIR /app
 ENV NODE_ENV=production
