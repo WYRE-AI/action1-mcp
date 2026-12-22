@@ -7,7 +7,7 @@
  * decision" for the rule.
  *
  * API surface mapped from Action1Corp/PSAction1 (MIT, vendor-owned) Get-Action1
- * Query enum. v1 covers read-only tools only.
+ * Query enum and Action1 MCP (Apache-2.0, see NOTICE).
  *
  * Auth: OAuth 2.0 client credentials grant
  *   POST https://app.action1.com/api/3.0/oauth2/token (NorthAmerica)
@@ -18,7 +18,7 @@
  * because the token endpoint and resource endpoints share the same host — never
  * hardcode app.action1.com for the token exchange.
  *
- * Resource paths (read-only v1). Action1's gateway answers an unknown route with
+ * Original resource paths. Action1's gateway answers an unknown route with
  * 403, not 404, so a wrong path here presents as a permissions problem and is
  * easy to misdiagnose — see src/__tests__/sdk/action1-client.test.ts, which pins
  * every one of these:
@@ -145,41 +145,207 @@ export class Action1Client {
     return (await res.json()) as T;
   }
 
-  // --- v1 read-only surface ---
-
-  async listOrganizations(): Promise<Array<{ id: string; name: string }>> {
-    return this.request("/api/3.0/organizations");
+  organizationId(orgId?: string) {
+    const id = orgId ?? this.opts.defaultOrgId;
+    if (!id?.trim()) throw new Error("organization_id is required (no defaultOrgId configured)");
+    return id;
   }
 
-  async listEndpoints(args: { orgId?: string; limit?: number }): Promise<unknown[]> {
-    const orgId = args.orgId ?? this.opts.defaultOrgId;
-    if (!orgId) throw new Error("organization_id is required (no defaultOrgId configured)");
+  private org(args: Scope) {
+    return segment(this.organizationId(args.orgId));
+  }
+
+  private read<T extends Row | Row[] = Row>(path: string, { limit, from, filters }: PageOptions = {}) {
     const params = new URLSearchParams();
-    if (args.limit) params.set("limit", String(args.limit));
-    const qs = params.toString() ? `?${params}` : "";
-    return this.request(`/api/3.0/endpoints/managed/${encodeURIComponent(orgId)}${qs}`);
+    for (const [key, value] of Object.entries({ ...filters, from, limit })) {
+      if (value !== undefined) params.set(key, String(value));
+    }
+    return this.request<T>(`/api/3.0/${path}${params.size ? "?" + params : ""}`);
   }
 
-  async getEndpoint(endpointId: string, args: { orgId?: string }): Promise<unknown> {
-    const orgId = args.orgId ?? this.opts.defaultOrgId;
-    if (!orgId) throw new Error("organization_id is required (no defaultOrgId configured)");
-    return this.request(
-      `/api/3.0/endpoints/managed/${encodeURIComponent(orgId)}/${encodeURIComponent(endpointId)}`,
+  private async list(path: string, args?: PageOptions) {
+    return rows(await this.read<Row | Row[]>(path, args));
+  }
+
+  async getConnectionInfo() {
+    // Never relay the profile, upstream error body or OAuth failure details.
+    const connected = await this.read("me").then(
+      () => true,
+      () => false,
+    );
+    return {
+      connected,
+      host: new URL(this.baseUrl).host,
+      region: this.opts.region,
+      credentials_configured: Boolean(this.opts.apiKey && this.opts.secret),
+      default_org_id: this.opts.defaultOrgId ?? null,
+    };
+  }
+
+  listOrganizations(args?: PageOptions) {
+    return this.list("organizations", args);
+  }
+
+  search(query: string, args: PageOptions) {
+    return this.list(`search/${this.org(args)}`, { limit: args.limit, filters: { query } });
+  }
+
+  async listEndpoints(args: PageOptions) {
+    return this.list(`endpoints/managed/${this.org(args)}`, args);
+  }
+
+  async getEndpoint(endpointId: string, args: Scope) {
+    return this.read(`endpoints/managed/${this.org(args)}/${segment(endpointId)}`);
+  }
+
+  listInstalledSoftware(args: PageOptions, endpointId?: string) {
+    return this.list(
+      `installed-software/${this.org(args)}/data${endpointId ? "/" + segment(endpointId) : ""}`,
+      args,
     );
   }
 
-  async listMissingUpdates(args: { orgId?: string; limit?: number }): Promise<unknown[]> {
-    const orgId = args.orgId ?? this.opts.defaultOrgId;
-    if (!orgId) throw new Error("organization_id is required (no defaultOrgId configured)");
-    const params = new URLSearchParams();
-    if (args.limit) params.set("limit", String(args.limit));
-    const qs = params.toString() ? `?${params}` : "";
-    return this.request(`/api/3.0/updates/${encodeURIComponent(orgId)}${qs}`);
+  listEndpointGroups(args: PageOptions) {
+    return this.list(`endpoints/groups/${this.org(args)}`, args);
   }
 
-  async listPolicies(args: { orgId?: string }): Promise<unknown[]> {
-    const orgId = args.orgId ?? this.opts.defaultOrgId;
-    if (!orgId) throw new Error("organization_id is required (no defaultOrgId configured)");
-    return this.request(`/api/3.0/policies/instances/${encodeURIComponent(orgId)}`);
+  getEndpointGroup(id: string, args: Scope) {
+    return this.read(`endpoints/groups/${this.org(args)}/${segment(id)}`);
   }
+
+  listGroupMembers(id: string, args: PageOptions) {
+    return this.list(`endpoints/groups/${this.org(args)}/${segment(id)}/contents`, args);
+  }
+
+  async listMissingUpdates(args: PageOptions, endpointId?: string) {
+    const org = this.org(args);
+    return this.list(
+      endpointId ? `endpoints/managed/${org}/${segment(endpointId)}/missing-updates` : `updates/${org}`,
+      args,
+    );
+  }
+
+  getPackage(pkg: string, args: Scope) {
+    return this.read(`software-repository/${this.org(args)}/${segment(pkg)}`, {
+      filters: { fields: "versions" },
+    });
+  }
+
+  getPackageVersion(pkg: string, version: string, args: Scope) {
+    return this.read(
+      `software-repository/${this.org(args)}/${segment(pkg)}/versions/${segment(version)}`,
+    );
+  }
+
+  listUpdateEndpoints(pkg: string, version: string, args: PageOptions) {
+    return this.list(
+      `updates/${this.org(args)}/${segment(pkg)}/versions/${segment(version)}/endpoints`,
+      args,
+    );
+  }
+
+  listVulnerabilities(args: PageOptions) {
+    return this.list(`vulnerabilities/${this.org(args)}`, args);
+  }
+
+  getVulnerability(cve: string, args: Scope) {
+    return this.read(`vulnerabilities/${this.org(args)}/${segment(cve)}`);
+  }
+
+  listVulnerabilityEndpoints(cve: string, args: PageOptions) {
+    return this.list(`vulnerabilities/${this.org(args)}/${segment(cve)}/endpoints`, args);
+  }
+
+  listVulnerabilityRemediations(cve: string, args: PageOptions) {
+    return this.list(`vulnerabilities/${this.org(args)}/${segment(cve)}/remediations`, args);
+  }
+
+  listReports() {
+    return this.list("reports/all", { filters: { subtree: "Yes" } });
+  }
+
+  async getReportSnapshot(id: string, args: PageOptions) {
+    const data = await this.read<Row | Row[]>(`reportdata/${this.org(args)}/${segment(id)}/data`, args);
+    const { last_requery, total_items, total_errors, total_live_responses, total_sent_requests } =
+      Array.isArray(data) ? {} : data;
+    return {
+      rows: rows(data),
+      last_requery,
+      total_items,
+      total_errors,
+      total_live_responses,
+      total_sent_requests,
+    };
+  }
+
+  listReportErrors(id: string, args: PageOptions) {
+    return this.list(`reportdata/${this.org(args)}/${segment(id)}/errors`, args);
+  }
+
+  getReportDrilldown(id: string, row: string, args: PageOptions) {
+    return this.list(`reportdata/${this.org(args)}/${segment(id)}/data/${segment(row)}/drilldown`, args);
+  }
+
+  listAutomationSchedules(args: PageOptions) {
+    return this.list(`automations/schedules/${this.org(args)}`, args);
+  }
+
+  listAutomationInstances(args: PageOptions) {
+    return this.list(`automations/instances/${this.org(args)}`, args);
+  }
+
+  getAutomationDefinition(id: string, args: Scope) {
+    return this.read(`automations/schedules/${this.org(args)}/${segment(id)}`);
+  }
+
+  getAutomationDeploymentStatuses(id: string, args: PageOptions) {
+    return this.list(`automations/schedules/${this.org(args)}/${segment(id)}/deployment-statuses`, args);
+  }
+
+  getAutomationInstanceStatus(id: string, args: Scope) {
+    return this.read(`automations/instances/${this.org(args)}/${segment(id)}`);
+  }
+
+  getAutomationInstanceResults(id: string, args: PageOptions) {
+    return this.list(`automations/instances/${this.org(args)}/${segment(id)}/endpoint-results`, args);
+  }
+
+  getAutomationEndpointDetails(id: string, endpoint: string, args: PageOptions) {
+    return this.list(
+      `automations/instances/${this.org(args)}/${segment(id)}/endpoint-results/${segment(endpoint)}/details`,
+      args,
+    );
+  }
+
+  listAuditEvents(args: PageOptions) {
+    return this.list("audit/events", args);
+  }
+
+  async listPolicies(args: Scope) {
+    return this.list(`policies/instances/${this.org(args)}`);
+  }
+}
+
+export type Row = Record<string, unknown>;
+interface Scope {
+  orgId?: string;
+}
+export interface PageOptions extends Scope {
+  limit?: number;
+  from?: number;
+  filters?: Record<string, string | number | undefined>;
+}
+
+function segment(value: string) {
+  if (!value.trim() || value === "." || value === "..")
+    throw new Error("Invalid Action1 path parameter");
+  return encodeURIComponent(value);
+}
+
+// Some resources return a bare array, others a ResultPage. Object reads
+// (including report counters) must retain their original fields.
+function rows(data: Row | Row[]): Row[] {
+  if (Array.isArray(data)) return data;
+  if (!Array.isArray(data.items)) throw new Error("Expected an Action1 list or items page");
+  return data.items;
 }

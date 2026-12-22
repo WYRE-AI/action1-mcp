@@ -5,7 +5,7 @@
  * Lazy import keeps cold-start fast for clients that don't need all surfaces.
  */
 
-import type { DomainHandler, DomainName } from "../utils/types.js";
+import { domains, type DomainHandler, type DomainName } from "../utils/types.js";
 
 const domainCache = new Map<DomainName, DomainHandler>();
 
@@ -35,6 +35,21 @@ export async function getDomainHandler(domain: DomainName): Promise<DomainHandle
       handler = updatesHandler;
       break;
     }
+    case "connection":
+      handler = (await import("./connection.js")).connectionHandler;
+      break;
+    case "vulnerabilities":
+      handler = (await import("./vulnerabilities.js")).vulnerabilitiesHandler;
+      break;
+    case "reports":
+      handler = (await import("./reports.js")).reportsHandler;
+      break;
+    case "automations":
+      handler = (await import("./automations.js")).automationsHandler;
+      break;
+    case "audit":
+      handler = (await import("./audit.js")).auditHandler;
+      break;
     default:
       throw new Error(`Unknown domain: ${domain satisfies never}`);
   }
@@ -44,7 +59,7 @@ export async function getDomainHandler(domain: DomainName): Promise<DomainHandle
 }
 
 export function getAvailableDomains(): DomainName[] {
-  return ["organizations", "endpoints", "policies", "updates"];
+  return [...domains];
 }
 
 export function clearDomainCache(): void {

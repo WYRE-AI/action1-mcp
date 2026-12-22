@@ -1,10 +1,24 @@
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 
-export type DomainName =
-  | "endpoints"
-  | "organizations"
-  | "policies"
-  | "updates";
+export const domains = [
+  "organizations",
+  "endpoints",
+  "policies",
+  "updates",
+  "connection",
+  "vulnerabilities",
+  "reports",
+  "automations",
+  "audit",
+] as const;
+export type DomainName = (typeof domains)[number];
+
+export const readOnly = {
+  readOnlyHint: true,
+  destructiveHint: false,
+  idempotentHint: true,
+  openWorldHint: true,
+};
 
 export interface DomainHandler {
   tools: Tool[];
@@ -18,10 +32,5 @@ export interface DomainHandler {
 }
 
 export function isDomainName(s: string): s is DomainName {
-  return (
-    s === "endpoints" ||
-    s === "organizations" ||
-    s === "policies" ||
-    s === "updates"
-  );
+  return domains.some((domain) => domain === s);
 }

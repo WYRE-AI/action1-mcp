@@ -1,89 +1,97 @@
-/**
- * Endpoints domain — list + get device records.
- *
- * Maps PSAction1 Get-Action1 queries: Endpoints, Endpoint (by id), EndpointApps.
- * First ship covers list + get; EndpointApps deferred to follow-up.
- */
-
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import {
+  boolean,
+  list,
+  optional,
+  options,
+  org,
+  page,
+  required,
+  scope,
+  string,
+  tool,
+  yesNo,
+} from "./common.js";
 import type { DomainHandler } from "../utils/types.js";
 import { getClient } from "../utils/client.js";
 import { buildDeviceCard, DEVICE_CARD_META } from "../card.builder.js";
 
-const tools: Tool[] = [
+const inventory = {
+  ...page,
+  query: string,
+  status: string,
+  platform: string,
+  online_status: string,
+  update_status: string,
+  vulnerability_status: string,
+  reboot_required: string,
+};
+const tools = [
+  tool("action1_list_endpoints", "List managed devices by name, group, OS and health status.", {
+    ...inventory,
+    group_id: string,
+  }),
   {
-    name: "action1_list_endpoints",
-    description:
-      "List all endpoints (managed devices) in an Action1 organization. " +
-      "Returns id, hostname, OS, status, last-seen, and group membership. " +
-      "Use the organization id from action1_list_organizations.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        organization_id: {
-          type: "string",
-          description:
-            "Action1 organization id. If omitted, uses ACTION1_DEFAULT_ORG_ID from credentials.",
-        },
-        limit: {
-          type: "number",
-          description: "Max results to return (default 100, max 500).",
-          minimum: 1,
-          maximum: 500,
-        },
-      },
-    },
-  },
-  {
-    name: "action1_get_endpoint",
-    description:
-      "Get a single endpoint by id, with full detail: hardware, installed agent version, " +
-      "last contact, group memberships, custom attributes.",
+    ...tool(
+      "action1_get_endpoint",
+      "Get one device with hardware, agent, contact and group details.",
+      { ...scope, endpoint_id: string },
+      ["endpoint_id"],
+    ),
     _meta: DEVICE_CARD_META,
-    inputSchema: {
-      type: "object",
-      properties: {
-        endpoint_id: {
-          type: "string",
-          description: "Action1 endpoint id (required).",
-        },
-        organization_id: {
-          type: "string",
-          description: "Organization id scope. Defaults to ACTION1_DEFAULT_ORG_ID.",
-        },
-      },
-      required: ["endpoint_id"],
-    },
   },
+  tool(
+    "action1_list_installed_software",
+    "List software across the organization or on one endpoint. live_only applies to organization inventory.",
+    { ...page, query: string, endpoint_id: string, live_only: boolean },
+  ),
+  tool("action1_list_endpoint_groups", "List endpoint groups by name.", { ...page, query: string }),
+  tool(
+    "action1_list_group_members",
+    "Get an endpoint group and a page of its managed devices.",
+    { ...inventory, group_id: string },
+    ["group_id"],
+  ),
 ];
 
 export const endpointsHandler: DomainHandler = {
   tools,
   async handle(name, args) {
     const client = getClient();
-
-    if (name === "action1_list_endpoints") {
-      const orgId = (args.organization_id as string | undefined) ?? undefined;
-      const limit = (args.limit as number | undefined) ?? 100;
-      const endpoints = await client.listEndpoints({ orgId, limit });
-      return {
-        content: [
-          {
-            type: "text",
-            text: JSON.stringify({ count: endpoints.length, endpoints }, null, 2),
-          },
-        ],
-      };
+    const filter = optional(args, "query");
+    if (name === "action1_list_endpoint_groups")
+      return list("groups", await client.listEndpointGroups(options(args, { filter })));
+    if (name === "action1_list_installed_software") {
+      const endpoint = optional(args, "endpoint_id");
+      if (endpoint && args.live_only !== undefined)
+        throw new Error("live_only requires organization inventory");
+      return list(
+        "software",
+        await client.listInstalledSoftware(
+          options(args, { filter, live_only: yesNo(args, "live_only") }),
+          endpoint,
+        ),
+      );
     }
-
+    if (name === "action1_list_endpoints" || name === "action1_list_group_members") {
+      const params = options(args, {
+        filter,
+        OS: optional(args, "platform"),
+        status: optional(args, "status"),
+        online_status: optional(args, "online_status"),
+        update_status: optional(args, "update_status"),
+        vulnerability_status: optional(args, "vulnerability_status"),
+        reboot_required: optional(args, "reboot_required"),
+      });
+      const groupId =
+        name === "action1_list_group_members" ? required(args, "group_id") : optional(args, "group_id");
+      if (!groupId) return list("endpoints", await client.listEndpoints(params));
+      const members = await client.listGroupMembers(groupId, params);
+      if (name === "action1_list_endpoints") return list("endpoints", members);
+      return list("members", members, { group: await client.getEndpointGroup(groupId, org(args)) });
+    }
     if (name === "action1_get_endpoint") {
-      const endpointId = args.endpoint_id as string;
-      if (!endpointId) {
-        throw new Error("endpoint_id is required");
-      }
-      const orgId = (args.organization_id as string | undefined) ?? undefined;
-      const endpoint = await client.getEndpoint(endpointId, { orgId });
-
+      const endpointId = required(args, "endpoint_id");
+      const endpoint = await client.getEndpoint(endpointId, org(args));
       // MCP Apps: attach the normalized card payload the ui:// device card
       // renders from. Best-effort — any failure just means no UI surface,
       // never a failed tool result.
