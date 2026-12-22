@@ -28,7 +28,7 @@ For organization-scoped calls, pass `organization_id` or configure `ACTION1_DEFA
 | `action1_get_patch_readiness` | Compare updates with 1–5 `group_ids` and an ISO 8601 `deadline` with time zone. Optional `severity` and `include_unknown`. |
 | `action1_list_vulnerabilities` | Filter by `endpoint_id`, `cve_ids`, `severity`, `cisa_kev`, `remediable`, `remediation_status`, `remediation_days_min` or `remediation_days_max`. |
 | `action1_get_vulnerability_impact` | Get vulnerability evidence and affected devices for `cve_id`. |
-| `action1_list_vulnerability_remediations` | Find available fixes for `cve_id`. |
+| `action1_list_vulnerability_remediations` | List past remediation records for `cve_id`. |
 | `action1_list_reports` | Search report definitions by `query` and `category_id`. |
 | `action1_get_report_snapshot` | Read saved rows for `report_id` with optional `query`, `endpoint_id`, `live_only` and `include_details`. |
 | `action1_get_report_status` | Inspect collection progress, freshness and errors for `report_id`. |
@@ -43,7 +43,7 @@ For organization-scoped calls, pass `organization_id` or configure `ACTION1_DEFA
 | `action1_list_audit_events` | Read events for one organization between `time_from` and `time_to` (UTC YYYY-MM-DD_HH-MM-SS, up to 31 days). Optional `actor` and `events`. |
 | `action1_list_policies` | List policies through the verified legacy `/policies/instances/{org}` alias. |
 
-Fleet briefs sample up to 100 devices, 50 vulnerabilities and 50 runs per organization. Patch readiness samples up to 100 devices per group, scans 100 updates and checks up to 10 versions in SLA deadline order against 100 affected devices each. Both tools default to Critical severity. Check `partial` and `source_failures` before drawing conclusions from a sample.
+Fleet briefs sample up to 100 devices, 50 vulnerabilities and 50 runs per organization. Patch readiness samples up to 100 devices per group, scans 100 updates and checks up to 10 versions in SLA deadline order against 100 affected devices each. Both tools default to Critical severity. Check `partial` and `source_failures` before drawing conclusions from a sample. Failed sources are also listed in `source_failure_details` with the vendor HTTP `status` when Action1 returned one (the response body is never included). `action1_get_patch_readiness` requires a real calendar `deadline`; impossible dates such as `2027-02-30T12:00:00Z` are rejected. A candidate's `decision_state` is `unknown` instead of `ready` when its target evidence is partial, for example when one requested group could not be read; `effective_approval` still shows the approval. `action1_get_connection_info` reports the vendor HTTP `status` when the connectivity check fails. In gateway mode, a call that omits `organization_id` uses the default organization from that request's own headers.
 
 The 27 Action1 tools follow the official Action1 MCP server (Apache-2.0, see [NOTICE](NOTICE)). This implementation uses the TypeScript server's credentials, offset pagination and JSON responses. The legacy policy route follows [PSAction1](https://github.com/Action1Corp/PSAction1).
 

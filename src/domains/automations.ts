@@ -48,6 +48,7 @@ function outcome(row: Row) {
   };
 }
 
+/** Tools and dispatcher for the automations domain (schedules, instances, results and deployment statuses). Every tool is read-only. */
 export const automationsHandler: DomainHandler = {
   tools: [
     tool("action1_list_automation_schedules", "List automation schedules by name.", {

@@ -1,5 +1,5 @@
 // Sampling limits and finding categories follow Action1 MCP (Apache-2.0, see NOTICE).
-import type { Action1Client, Row } from "../sdk/action1-client.js";
+import { vendorStatus, type Action1Client, type Row } from "../sdk/action1-client.js";
 import { flag, ids, numberArg, optional, org, records, required } from "./common.js";
 
 const day = 86400000;
@@ -16,17 +16,48 @@ function finding(rows: Row[], test: (row: Row) => boolean, key = "id") {
   return { count: matches.length, ids: matches.slice(0, 20).map((row) => row[key]) };
 }
 
-// Keep failed sources distinguishable from successful, empty samples.
-async function sample(source: string, failures: string[], read: () => Promise<Row[]>, limit: number) {
+/** A failed source: its name, plus the vendor HTTP status when Action1 answered with one. */
+type SourceFailure = { source: string; status?: number };
+type Failures = { sources: string[]; details: SourceFailure[] };
+
+function failed(failures: Failures, source: string) {
+  return failures.sources.includes(source);
+}
+
+function failureFields(failures: Failures) {
+  return { source_failures: failures.sources, source_failure_details: failures.details };
+}
+
+// Keep failed sources distinguishable from successful, empty samples. Only the vendor status is
+// kept; the upstream response body in the error message is never relayed.
+async function sample(source: string, failures: Failures, read: () => Promise<Row[]>, limit: number) {
   try {
     const rows = await read();
     return { rows: rows.slice(0, limit), partial: rows.length >= limit };
-  } catch {
-    failures.push(source);
+  } catch (error) {
+    const status = vendorStatus(error);
+    failures.sources.push(source);
+    failures.details.push({ source, ...(status !== undefined && { status }) });
     return { rows: [], partial: true };
   }
 }
 
+/**
+ * Summarize fleet health for 1–5 organizations (`org_ids`).
+ *
+ * Arguments: `window_days` (default 7, at most 31) bounds which automation runs count as recent;
+ * `severity` (default "Critical") filters vulnerabilities; `include_unknown` (default true) adds
+ * counts of rows whose status fields are missing or undefined.
+ * Sampling limits per organization: 100 endpoints, 50 vulnerabilities, 50 automation runs.
+ *
+ * Returns `{ window_days, organizations, partial }`. Each organization has `org_id`, `endpoints`,
+ * `vulnerabilities` and `runs` summaries (counts plus up to 20 ids per finding), `partial`,
+ * `source_failures` (names of sources whose read failed) and `source_failure_details` (the same
+ * sources with the vendor HTTP `status` when one was received). A failed source is reported as
+ * `null`, never as an empty result; a sample that hit its limit marks `partial`.
+ * @throws If arguments are invalid (for example more than 5 `org_ids` or `window_days` over 31).
+ * Vendor read failures do not throw; they are reported as described above.
+ */
 export async function fleetBrief(client: Action1Client, args: Row) {
   const organizations = [];
   const orgIds = ids(args, "org_ids", 5);
@@ -36,7 +67,7 @@ export async function fleetBrief(client: Action1Client, args: Row) {
   const severity = optional(args, "severity") ?? "Critical";
   const unknown = flag(args, "include_unknown") ?? true;
   for (const orgId of orgIds) {
-    const failures: string[] = [];
+    const failures: Failures = { sources: [], details: [] };
     const devices = await sample(
       "endpoints",
       failures,
@@ -58,7 +89,7 @@ export async function fleetBrief(client: Action1Client, args: Row) {
     const recent = runs.rows.filter((row) => time(row.start_time) >= cutoff);
     organizations.push({
       org_id: orgId,
-      endpoints: failures.includes("endpoints")
+      endpoints: failed(failures, "endpoints")
         ? null
         : {
             sampled: devices.rows.length,
@@ -70,7 +101,7 @@ export async function fleetBrief(client: Action1Client, args: Row) {
             reboot: finding(devices.rows, (r) => r.reboot_required === "Yes"),
             ...(unknown && { unknown: finding(devices.rows, unknownDevice) }),
           },
-      vulnerabilities: failures.includes("vulnerabilities")
+      vulnerabilities: failed(failures, "vulnerabilities")
         ? null
         : {
             sampled: cves.rows.length,
@@ -85,7 +116,7 @@ export async function fleetBrief(client: Action1Client, args: Row) {
               unknown: cves.rows.filter((r) => !r.cisa_kev || !r.remediation_status).length,
             }),
           },
-      runs: failures.includes("runs")
+      runs: failed(failures, "runs")
         ? null
         : {
             sampled: runs.rows.length,
@@ -103,10 +134,25 @@ export async function fleetBrief(client: Action1Client, args: Row) {
             }),
           },
       partial: devices.partial || cves.partial || runs.partial,
-      source_failures: failures,
+      ...failureFields(failures),
     });
   }
   return { window_days, organizations, partial: organizations.some((o) => o.partial) };
+}
+
+// Date.parse normalizes impossible dates (2027-02-30 becomes March 2), so check the calendar
+// components of an ISO timestamp before trusting it. Offsets other than Z stay supported.
+function isCalendarTimestamp(value: string) {
+  const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)(?::(\d\d)(?:\.\d+)?)?(Z|[+-](\d\d):(\d\d))$/.exec(value);
+  if (!m) return false;
+  const [year, month, day, hour, minute] = m.slice(1, 6).map(Number);
+  const second = Number(m[6] ?? 0);
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (month < 1 || month > 12 || day < 1 || day > days[month - 1]) return false;
+  if (hour > 23 || minute > 59 || second > 59) return false;
+  if (m[7] !== "Z" && (Number(m[8]) > 23 || Number(m[9]) > 59)) return false;
+  return Number.isFinite(Date.parse(value));
 }
 
 function decisionState(approval: unknown, severity: unknown) {
@@ -121,19 +167,39 @@ function deadlineRisk(due: number, deadline: number) {
   return due <= deadline ? "due_by_deadline" : "after_deadline";
 }
 
+function candidateDecision(matched: boolean, incomplete: boolean, approval: unknown, severity: unknown) {
+  if (!matched) return "unknown";
+  const state = decisionState(approval, severity);
+  return incomplete && state === "ready" ? "unknown" : state;
+}
+
+/**
+ * Rank missing updates for an organization against 1–5 endpoint groups (`group_ids`).
+ *
+ * Arguments: `deadline` is required and must be a real ISO 8601 timestamp with a time zone
+ * (impossible calendar dates such as 2027-02-30 are rejected); `severity` (default "Critical");
+ * `include_unknown` (default true) keeps candidates whose approval or severity is unknown.
+ * The organization is `organization_id`/`org_id`, else the request's default organization.
+ * Sampling limits: 100 members per group, 100 missing updates scanned, the 10 earliest-SLA
+ * versions checked against up to 100 affected endpoints each, and up to 50 target ids per list.
+ *
+ * Returns the organization, groups, deadline, severity, `target_count`, `target_lower_bound`,
+ * `candidates`, `partial`, `source_failures`, `source_failure_details` and `scan` counters. Each
+ * candidate reports `effective_approval` and a `decision_state` of ready, review, blocked or
+ * unknown. `decision_state` is "unknown" when no target matched or when it would be "ready" but
+ * the target evidence is partial (a group or impact read failed or was truncated).
+ * @throws If arguments are invalid or no organization can be resolved. Vendor read failures do
+ * not throw; they mark the result partial and are listed with their vendor HTTP status when known.
+ */
 export async function patchReadiness(client: Action1Client, args: Row) {
   const groups = ids(args, "group_ids", 5);
   const deadline = required(args, "deadline");
-  if (
-    !/^\d{4}-\d\d-\d\dT.+(?:Z|[+-]\d\d:\d\d)$/.test(deadline) ||
-    !Number.isFinite(Date.parse(deadline))
-  )
-    throw new Error("deadline must be an ISO timestamp with timezone");
+  if (!isCalendarTimestamp(deadline)) throw new Error("deadline must be an ISO timestamp with timezone");
   const severity = optional(args, "severity") ?? "Critical";
   const unknown = flag(args, "include_unknown") ?? true;
   const orgId = client.organizationId(org(args).orgId);
   const targets = new Map<string, Row>();
-  const failures: string[] = [];
+  const failures: Failures = { sources: [], details: [] };
   let groupPartial = false;
   const params = { orgId, limit: 100 };
   for (const group of groups) {
@@ -212,7 +278,9 @@ export async function patchReadiness(client: Action1Client, args: Row) {
       version: version.version,
       security_severity: version.security_severity,
       effective_approval: approval ?? null,
-      decision_state: affected.length ? decisionState(approval, version.security_severity) : "unknown",
+      // A positive readiness decision needs evidence for every requested target, so incomplete
+      // target evidence downgrades "ready" to "unknown". Approval itself is reported separately.
+      decision_state: candidateDecision(affected.length > 0, incomplete, approval, version.security_severity),
       cves:
         typeof version.security_cves === "string"
           ? version.security_cves
@@ -243,7 +311,7 @@ export async function patchReadiness(client: Action1Client, args: Row) {
     target_lower_bound: groupPartial,
     candidates,
     partial,
-    source_failures: failures,
+    ...failureFields(failures),
     scan: { scanned: updates.rows.length, limit: 100, candidate_limit: 10 },
   };
 }

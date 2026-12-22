@@ -10,8 +10,12 @@
  * "Unknown Action1 region".
  */
 
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { cleanCredential, getClient, getCredentials } from "../../utils/client.js";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { cleanCredential, getClient, getCredentials, runWithCredentials } from "../../utils/client.js";
+import { getDomainHandler } from "../../domains/index.js";
+import type { Row } from "../../sdk/action1-client.js";
+
+const auditArgs = { time_from: "2026-01-01_00-00-00", time_to: "2026-01-02_00-00-00" };
 
 const originalEnv = { ...process.env };
 
@@ -86,4 +90,36 @@ describe("getCredentials (MCPB placeholder injection)", () => {
       await expect(client.listEndpoints({})).rejects.toThrow(/organization_id is required/);
     },
   );
+});
+
+describe("request-scoped default organization", () => {
+  const saved = { ...process.env };
+  afterEach(() => {
+    process.env = { ...saved };
+    vi.unstubAllGlobals();
+  });
+  it("uses each gateway request's own default organization while sharing the cached client", async () => {
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        urls.push(String(url));
+        return String(url).includes("/oauth2/token")
+          ? Response.json({ access_token: "t", refresh_token: "r", expires_in: 3600, token_type: "bearer" })
+          : Response.json({ items: [{ org_id: "org-a", timestamp: "2026-01-01_12-00-00" }, { org_id: "org-b", timestamp: "2026-01-01_12-00-00" }] });
+      }),
+    );
+    const creds = (defaultOrgId: string) => ({ apiKey: "shared-key", secret: "s", region: "NorthAmerica" as const, defaultOrgId });
+    const audit = await getDomainHandler("audit");
+    const connection = await getDomainHandler("connection");
+    const first = await runWithCredentials(creds("org-a"), () => audit.handle("action1_list_audit_events", auditArgs));
+    expect(JSON.parse(first.content[0].text).events.map((e: Row) => e.org_id)).toEqual(["org-a"]);
+    const second = await runWithCredentials(creds("org-b"), () => audit.handle("action1_list_audit_events", auditArgs));
+    expect(JSON.parse(second.content[0].text).events.map((e: Row) => e.org_id)).toEqual(["org-b"]);
+    const info = await runWithCredentials(creds("org-b"), () => connection.handle("action1_get_connection_info", {}));
+    expect(JSON.parse(info.content[0].text).default_org_id).toBe("org-b");
+    await runWithCredentials(creds("org-b"), () => getClient().listEndpoints({}));
+    expect(urls.at(-1)).toContain("/endpoints/managed/org-b");
+    expect(urls.filter((u) => u.includes("/oauth2/token"))).toHaveLength(1);
+  });
 });

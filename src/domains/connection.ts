@@ -2,6 +2,7 @@ import type { DomainHandler } from "../utils/types.js";
 import { getClient } from "../utils/client.js";
 import { json, list, pick, options, required, scope, paging, string, tool } from "./common.js";
 
+/** Tools and dispatcher for the connection domain: connectivity info and cross-resource search. */
 export const connectionHandler: DomainHandler = {
   tools: [
     tool(

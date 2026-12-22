@@ -32,6 +32,7 @@ function reportState(sent: unknown, live: unknown, errors: unknown) {
 
 const report = { ...page, report_id: string };
 const data = { ...report, query: string, live_only: boolean };
+/** Tools and dispatcher for the reports domain (report catalog, snapshots, errors and drilldowns). Every tool is read-only. */
 export const reportsHandler: DomainHandler = {
   tools: [
     tool("action1_list_reports", "Find available reports by text or category.", {

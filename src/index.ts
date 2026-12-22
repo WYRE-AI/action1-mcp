@@ -67,6 +67,11 @@ const navigateTool: Tool = {
   },
 };
 
+/**
+ * List every tool the server exposes: `action1_navigate` followed by each domain's tools in
+ * {@link domains} order. Loads domain handlers on demand.
+ * @throws If a domain module fails to load.
+ */
 export async function listAllTools(): Promise<Tool[]> {
   const tools: Tool[] = [navigateTool];
   for (const d of getAvailableDomains()) {

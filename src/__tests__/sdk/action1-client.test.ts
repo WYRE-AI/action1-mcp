@@ -343,6 +343,6 @@ describe("Action1Client — additional Action1 MCP reads", () => {
       default_org_id: "o",
     };
     expect(await client.getConnectionInfo()).toEqual({ ...safe, connected: true });
-    expect(await client.getConnectionInfo()).toEqual({ ...safe, connected: false });
+    expect(await client.getConnectionInfo()).toEqual({ ...safe, connected: false, status: 403 });
   });
 });

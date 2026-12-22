@@ -410,3 +410,72 @@ describe("evidence and scope boundaries", () => {
     expect(JSON.parse(devices.content[0].text)).toEqual({ count: 1, endpoints: rows });
   });
 });
+
+describe("review follow-ups", () => {
+  it("reports the vendor status of failed workflow sources without the response body", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        String(url).includes("/oauth2/token")
+          ? Response.json({ access_token: "t", refresh_token: "r", expires_in: 3600, token_type: "bearer" })
+          : String(url).includes("/vulnerabilities/")
+            ? new Response("secret-body", { status: 429 })
+            : Response.json({ items: [] }),
+      ),
+    );
+    const { Action1Client } = await import("../../sdk/action1-client.js");
+    const client = new Action1Client({ apiKey: "k", secret: "s", region: "NorthAmerica", defaultOrgId: "o" });
+    const { fleetBrief } = await import("../../domains/workflows.js");
+    const brief = await fleetBrief(client, { org_ids: ["o"] });
+    expect(brief.organizations[0]).toMatchObject({
+      vulnerabilities: null,
+      source_failures: ["vulnerabilities"],
+      source_failure_details: [{ source: "vulnerabilities", status: 429 }],
+    });
+    expect(JSON.stringify(brief)).not.toContain("secret-body");
+    vi.unstubAllGlobals();
+  });
+  it.each([
+    ["2027-02-30T12:00:00Z", false],
+    ["2027-02-28T12:00:00+05:30", true],
+    ["2028-02-29T12:00:00-04:00", true],
+    ["2027-02-29T12:00:00Z", false],
+    ["2027-13-01T00:00:00Z", false],
+    ["2027-01-01T24:00:00Z", false],
+  ])("validates deadline %s as a real calendar timestamp", async (deadline, ok) => {
+    vi.spyOn(clients, "getClient").mockReturnValue({
+      organizationId: () => "org",
+      listGroupMembers: async () => [],
+      listMissingUpdates: async () => [],
+    } as never);
+    const call = (await getDomainHandler("updates")).handle("action1_get_patch_readiness", {
+      group_ids: ["g"],
+      deadline,
+    });
+    if (ok) await expect(call).resolves.toBeDefined();
+    else await expect(call).rejects.toThrow("deadline");
+  });
+  it("does not call an approved package ready when a requested group could not be read", async () => {
+    vi.spyOn(clients, "getClient").mockReturnValue({
+      organizationId: () => "org",
+      listGroupMembers: async (group: string) => {
+        if (group === "b") throw new Error("Action1 GET failed: 403 denied");
+        return [{ id: "e" }];
+      },
+      listMissingUpdates: async () => [
+        { id: "p", versions: [{ id: "v", security_severity: "Critical", approval_status: "Approved" }] },
+      ],
+      listUpdateEndpoints: async () => [{ id: "e" }],
+    } as never);
+    const result = await (
+      await getDomainHandler("updates")
+    ).handle("action1_get_patch_readiness", { group_ids: ["a", "b"], deadline: "2030-03-01T00:00:00Z" });
+    const body = JSON.parse(result.content[0].text);
+    expect(body.partial).toBe(true);
+    expect(body.candidates[0]).toMatchObject({
+      effective_approval: "Approved",
+      decision_state: "unknown",
+      targets: { match: "confirmed", partial: true },
+    });
+  });
+});

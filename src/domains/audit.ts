@@ -10,6 +10,7 @@ function timestamp(value: string) {
   return time;
 }
 
+/** Tools and dispatcher for the audit domain (`action1_list_audit_events`). Every tool is read-only. */
 export const auditHandler: DomainHandler = {
   tools: [
     tool(

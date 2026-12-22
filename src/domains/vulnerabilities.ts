@@ -24,6 +24,7 @@ function normalizeCve(value: string) {
 }
 
 const cve = { ...page, cve_id: string };
+/** Tools and dispatcher for the vulnerabilities domain (CVE lists, impact and remediation records). Every tool is read-only. */
 export const vulnerabilitiesHandler: DomainHandler = {
   tools: [
     tool(
@@ -42,7 +43,7 @@ export const vulnerabilitiesHandler: DomainHandler = {
       },
     ),
     tool("action1_get_vulnerability_impact", "Read a CVE and its affected endpoints.", cve, ["cve_id"]),
-    tool("action1_list_vulnerability_remediations", "List available fixes for a CVE.", cve, ["cve_id"]),
+    tool("action1_list_vulnerability_remediations", "List past remediation records for a CVE.", cve, ["cve_id"]),
   ],
   async handle(name, args) {
     const client = getClient();
