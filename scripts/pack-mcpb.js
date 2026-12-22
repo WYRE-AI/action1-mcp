@@ -45,6 +45,7 @@ try {
     JSON.stringify(manifest, null, 2) + '\n'
   );
   copyFileSync(join(ROOT, 'README.md'), join(STAGING, 'README.md'));
+  copyFileSync(join(ROOT, 'NOTICE'), join(STAGING, 'NOTICE'));
   if (existsSync(join(ROOT, 'LICENSE'))) {
     copyFileSync(join(ROOT, 'LICENSE'), join(STAGING, 'LICENSE'));
   }

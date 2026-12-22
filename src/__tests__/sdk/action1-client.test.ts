@@ -248,3 +248,101 @@ describe("Action1Client — query + path encoding", () => {
     expect(calls).toHaveLength(0);
   });
 });
+
+describe("Action1Client — additional Action1 MCP reads", () => {
+  const page = { from: 4, limit: 10 };
+  const resources: Array<[string, (client: Action1Client) => Promise<unknown>]> = [
+    ["me", (c) => c.getConnectionInfo()],
+    ["organizations?from=4&limit=10", (c) => c.listOrganizations(page)],
+    ["search/o%2Fx?query=a%26b&limit=10", (c) => c.search("a&b", page)],
+    [
+      "endpoints/managed/o%2Fx/e%2Fx/missing-updates?from=4&limit=10",
+      (c) => c.listMissingUpdates(page, "e/x"),
+    ],
+    ["endpoints/groups/o%2Fx?from=4&limit=10", (c) => c.listEndpointGroups(page)],
+    ["endpoints/groups/o%2Fx/g%2Fx", (c) => c.getEndpointGroup("g/x", {})],
+    ["endpoints/groups/o%2Fx/g%2Fx/contents?from=4&limit=10", (c) => c.listGroupMembers("g/x", page)],
+    ["installed-software/o%2Fx/data?from=4&limit=10", (c) => c.listInstalledSoftware(page)],
+    ["installed-software/o%2Fx/data/e%2Fx?from=4&limit=10", (c) => c.listInstalledSoftware(page, "e/x")],
+    [
+      "updates/o%2Fx/p%2Fx/versions/v%2Fx/endpoints?from=4&limit=10",
+      (c) => c.listUpdateEndpoints("p/x", "v/x", page),
+    ],
+    ["software-repository/o%2Fx/p%2Fx?fields=versions", (c) => c.getPackage("p/x", {})],
+    ["software-repository/o%2Fx/p%2Fx/versions/v%2Fx", (c) => c.getPackageVersion("p/x", "v/x", {})],
+    [
+      "vulnerabilities/o%2Fx?score=Critical&from=4&limit=10",
+      (c) => c.listVulnerabilities({ ...page, filters: { score: "Critical" } }),
+    ],
+    ["vulnerabilities/o%2Fx/c%2Fx", (c) => c.getVulnerability("c/x", {})],
+    [
+      "vulnerabilities/o%2Fx/c%2Fx/endpoints?from=4&limit=10",
+      (c) => c.listVulnerabilityEndpoints("c/x", page),
+    ],
+    [
+      "vulnerabilities/o%2Fx/c%2Fx/remediations?from=4&limit=10",
+      (c) => c.listVulnerabilityRemediations("c/x", page),
+    ],
+    ["reports/all?subtree=Yes", (c) => c.listReports()],
+    ["reportdata/o%2Fx/r%2Fx/data?from=4&limit=10", (c) => c.getReportSnapshot("r/x", page)],
+    ["reportdata/o%2Fx/r%2Fx/errors?from=4&limit=10", (c) => c.listReportErrors("r/x", page)],
+    [
+      "reportdata/o%2Fx/r%2Fx/data/a%2Fx/drilldown?from=4&limit=10",
+      (c) => c.getReportDrilldown("r/x", "a/x", page),
+    ],
+    ["automations/schedules/o%2Fx?from=4&limit=10", (c) => c.listAutomationSchedules(page)],
+    ["automations/schedules/o%2Fx/a%2Fx", (c) => c.getAutomationDefinition("a/x", {})],
+    [
+      "automations/schedules/o%2Fx/a%2Fx/deployment-statuses?from=4&limit=10",
+      (c) => c.getAutomationDeploymentStatuses("a/x", page),
+    ],
+    ["automations/instances/o%2Fx?from=4&limit=10", (c) => c.listAutomationInstances(page)],
+    ["automations/instances/o%2Fx/i%2Fx", (c) => c.getAutomationInstanceStatus("i/x", {})],
+    [
+      "automations/instances/o%2Fx/i%2Fx/endpoint-results?from=4&limit=10",
+      (c) => c.getAutomationInstanceResults("i/x", page),
+    ],
+    [
+      "automations/instances/o%2Fx/i%2Fx/endpoint-results/e%2Fx/details?from=4&limit=10",
+      (c) => c.getAutomationEndpointDetails("i/x", "e/x", page),
+    ],
+    [
+      "audit/events?timefrom=2026-01-01_00-00-00&from=4&limit=10",
+      (c) => c.listAuditEvents({ ...page, filters: { timefrom: "2026-01-01_00-00-00" } }),
+    ],
+  ];
+  it.each(resources)("GET /api/3.0/%s", async (path, read) => {
+    await read(makeClient({ defaultOrgId: "o/x" }));
+    expect(resourceUrl()).toBe(`${NA}/api/3.0/${path}`);
+    expect(vi.mocked(fetch).mock.calls[1][1]?.method ?? "GET").toBe("GET");
+  });
+
+  it("unwraps items for lists but retains report counters and object fields", async () => {
+    const client = makeClient({ defaultOrgId: "o" });
+    await client.listOrganizations();
+    const data = { items: [{ id: "e" }], total_items: "5", total_errors: "1" };
+    vi.mocked(fetch).mockImplementation(async () => Response.json(data));
+    expect(await client.listEndpoints({})).toEqual(data.items);
+    expect(await client.getEndpoint("e", {})).toEqual(data);
+    expect(await client.getReportSnapshot("r", {})).toMatchObject({
+      rows: data.items,
+      total_items: "5",
+      total_errors: "1",
+    });
+  });
+  it("does not expose profile, credentials, tokens or upstream errors", async () => {
+    const client = makeClient({ defaultOrgId: "o" });
+    await client.listOrganizations();
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json({ secret: "test-secret", token: "fake-access-token" }))
+      .mockResolvedValueOnce(new Response("test-api-key test-secret", { status: 403 }));
+    const safe = {
+      region: "NorthAmerica",
+      host: "app.action1.com",
+      credentials_configured: true,
+      default_org_id: "o",
+    };
+    expect(await client.getConnectionInfo()).toEqual({ ...safe, connected: true });
+    expect(await client.getConnectionInfo()).toEqual({ ...safe, connected: false, status: 403 });
+  });
+});

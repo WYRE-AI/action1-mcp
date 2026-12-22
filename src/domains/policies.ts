@@ -6,11 +6,12 @@
  */
 
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
-import type { DomainHandler } from "../utils/types.js";
+import { readOnly, type DomainHandler } from "../utils/types.js";
 import { getClient } from "../utils/client.js";
 
 const tools: Tool[] = [
   {
+    annotations: readOnly,
     name: "action1_list_policies",
     description:
       "List Action1 policies (automations, deployment rules, remediation policies) in an organization. " +

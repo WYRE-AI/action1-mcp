@@ -5,20 +5,47 @@
 
 MCP server for [Action1](https://www.action1.com/) — endpoint inventory, patch visibility, and policy automation via the [Model Context Protocol](https://modelcontextprotocol.io).
 
-Read-only in v1. Deploy / automation surface is intentionally separated to a later release for blast-radius reasons (a bad policy push can brick endpoint fleets).
+All 29 tools are read-only. Action1 resource requests use GET. Only the OAuth token exchange uses POST.
 
 ## Tools
 
-| Tool | Description |
-|---|---|
-| `action1_navigate` | Discover available tools by domain (organizations / endpoints / policies / updates) |
-| `action1_list_organizations` | List Action1 tenants accessible to the configured credentials |
-| `action1_list_endpoints` | List managed devices in an organization |
-| `action1_get_endpoint` | Get a single endpoint by id |
-| `action1_list_missing_updates` | List missing OS/application patches across endpoints — Action1's headline value-prop |
-| `action1_list_policies` | List automation / policy / remediation rules |
+For organization-scoped calls, pass `organization_id` or configure `ACTION1_DEFAULT_ORG_ID`. Fleet briefs take an explicit list of organizations. Paged reads use a zero-based `from` offset and a `limit` of 100 by default, capped at 500. Calling `action1_list_organizations` without paging keeps the API's default page. Some filters run locally on the returned page. Where the response includes `scanned`, advance by that number even if no rows matched.
 
-API surface maps to [PSAction1](https://github.com/Action1Corp/PSAction1) (Action1's MIT-licensed PowerShell module). When the v1 surface earns its keep, write tools (deploy, requery, package upload) come in v2 behind separate review.
+| Tool | Description and key arguments |
+|---|---|
+| `action1_navigate` | Discover tools by `domain` — connection, organizations, endpoints, policies, updates, vulnerabilities, reports, automations or audit. |
+| `action1_get_connection_info` | Check connectivity and show the region, host, credential configuration flag and default organization. |
+| `action1_list_organizations` | List accessible tenants and optionally match `query` against names on the page. |
+| `action1_search` | Find endpoints, software packages and reports by `query`. |
+| `action1_list_endpoints` | List devices by `query`, `group_id`, `platform`, `status`, `online_status`, `update_status`, `vulnerability_status` or `reboot_required`. |
+| `action1_get_endpoint` | Get full device details and an interactive card by `endpoint_id`. |
+| `action1_list_installed_software` | Search inventory by `query`, optionally for one `endpoint_id`. Organization inventory supports `live_only`. |
+| `action1_list_endpoint_groups` | Find device groups by optional `query`. |
+| `action1_list_group_members` | Get group details and devices for `group_id`. |
+| `action1_list_missing_updates` | List missing patches by `endpoint_id`, `severity`, `approval_status` or `released_since` (YYYY-MM-DD). Organization reads also support `only_latest`, `sla_start_day` and `sla_end_day`. |
+| `action1_get_update_impact` | Read version evidence and affected devices for `package_id` and `version_id`. |
+| `action1_get_fleet_brief` | Summarize devices, CVEs and recent automation runs for 1–5 `org_ids`. Optional `window_days` (1–31), `severity` and `include_unknown`. |
+| `action1_get_patch_readiness` | Compare updates with 1–5 `group_ids` and an ISO 8601 `deadline` with time zone. Optional `severity` and `include_unknown`. |
+| `action1_list_vulnerabilities` | Filter by `endpoint_id`, `cve_ids`, `severity`, `cisa_kev`, `remediable`, `remediation_status`, `remediation_days_min` or `remediation_days_max`. |
+| `action1_get_vulnerability_impact` | Get vulnerability evidence and affected devices for `cve_id`. |
+| `action1_list_vulnerability_remediations` | List past remediation records for `cve_id`. |
+| `action1_list_reports` | Search report definitions by `query` and `category_id`. |
+| `action1_get_report_snapshot` | Read saved rows for `report_id` with optional `query`, `endpoint_id`, `live_only` and `include_details`. |
+| `action1_get_report_status` | Inspect collection progress, freshness and errors for `report_id`. |
+| `action1_get_report_drilldown` | Read child rows for `report_id` and `parent_row_id`, optionally filtered by `query` and `live_only`. |
+| `action1_list_automation_schedules` | Find schedules by optional `query`. |
+| `action1_list_automation_instances` | Find runs by optional `query` or `endpoint_id`. |
+| `action1_get_automation_definition` | Read timing, actions and targets for a schedule's `automation_id`. |
+| `action1_get_automation_deployment_statuses` | Inspect scheduled deployments by `automation_id`. |
+| `action1_get_automation_instance_results` | List per-device outcomes by `instance_id` and optional `status`. |
+| `action1_get_automation_instance_status` | Check progress and timing for `instance_id`. |
+| `action1_get_automation_endpoint_details` | Read individual step outcomes for `instance_id` and `endpoint_id`. |
+| `action1_list_audit_events` | Read events for one organization between `time_from` and `time_to` (UTC YYYY-MM-DD_HH-MM-SS, up to 31 days). Optional `actor` and `events`. |
+| `action1_list_policies` | List policies through the verified legacy `/policies/instances/{org}` alias. |
+
+Fleet briefs sample up to 100 devices, 50 vulnerabilities and 50 runs per organization. Patch readiness samples up to 100 devices per group, scans 100 updates and checks up to 10 versions in SLA deadline order against 100 affected devices each. Both tools default to Critical severity. Check `partial` and `source_failures` before drawing conclusions from a sample. Failed sources are also listed in `source_failure_details` with the vendor HTTP `status` when Action1 returned one (the response body is never included). `action1_get_patch_readiness` requires a real calendar `deadline`; impossible dates such as `2027-02-30T12:00:00Z` are rejected. A candidate's `decision_state` is `unknown` instead of `ready` when its target evidence is partial, for example when one requested group could not be read; `effective_approval` still shows the approval. `action1_get_connection_info` reports the vendor HTTP `status` when the connectivity check fails. In gateway mode, a call that omits `organization_id` uses the default organization from that request's own headers.
+
+The 27 Action1 tools follow the official Action1 MCP server (Apache-2.0, see [NOTICE](NOTICE)). This implementation uses the TypeScript server's credentials, offset pagination and JSON responses. The legacy policy route follows [PSAction1](https://github.com/Action1Corp/PSAction1).
 
 ### Interactive Device Card (MCP Apps)
 
@@ -135,13 +162,20 @@ src/
 ├── generated/
 │   └── device-card-html.ts   # committed vite single-file bundle (npm run build:ui)
 ├── sdk/
-│   └── action1-client.ts     # embedded REST + OAuth client (factor-out candidate
-│                             # if surface crosses ~20 tools / 2+ domains)
+│   └── action1-client.ts     # embedded REST + OAuth client
 ├── utils/
 │   ├── client.ts             # credential resolution (env vs gateway headers)
 │   └── types.ts              # DomainHandler interface
 ├── domains/                  # one file per resource type
+│   ├── index.ts              # lazy domain registry
+│   ├── common.ts             # schemas, validation and response helpers
+│   ├── connection.ts
 │   ├── organizations.ts
+│   ├── audit.ts
+│   ├── automations.ts
+│   ├── reports.ts
+│   ├── vulnerabilities.ts
+│   ├── workflows.ts          # fleet brief and patch readiness
 │   ├── endpoints.ts
 │   ├── policies.ts
 │   └── updates.ts

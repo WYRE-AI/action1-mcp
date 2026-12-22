@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- 27 new read-only tools matching Action1's official MCP server (WYREAI-2355): audit, automations, connection (`action1_get_connection_info`, `action1_search`), endpoint inventory (installed software, endpoint groups, group members), updates (`action1_get_update_impact`, `action1_get_fleet_brief`, `action1_get_patch_readiness`), vulnerabilities and reports. New `domain` values in `action1_navigate`.
+- Optional paging and filter arguments on `action1_list_organizations`, `action1_list_endpoints` and `action1_list_missing_updates`.
+- `NOTICE` file attributing Action1 MCP (Apache-2.0).
+- `source_failure_details` on fleet brief and patch readiness results, listing each failed source with the vendor HTTP `status` when one was received.
+- `status` on `action1_get_connection_info` when the connectivity check fails with a vendor HTTP status.
+
+### Changed
+
+- List tool responses now unwrap `{ items: [...] }` pages, so `count` and the list key carry real rows.
+- The `action1_list_missing_updates` tool interface is replaced (optional `endpoint_id`, `severity` and paging).
+- Every tool now carries read-only annotations.
+- `Action1Client` method signatures for `listOrganizations`, `listEndpoints`, `getEndpoint`, `listMissingUpdates` and `listPolicies` change.
+- `action1_list_vulnerability_remediations` is described as listing past remediation records for a CVE.
+- `action1_get_patch_readiness` rejects impossible calendar dates in `deadline` and reports `decision_state: "unknown"` instead of `ready` when target evidence is partial.
+- In gateway mode, the default organization is resolved from each request's own credentials instead of the client cached for a shared API key and region.
+- Failed Action1 HTTP calls throw `Action1HttpError`, which carries the vendor status; messages are unchanged.
+- `action1_get_connection_info` checks connectivity and reports host, region and default organization without credentials; it never relays the profile, credentials or upstream error bodies.
+
+### Removed
+
+- The previous single-tool `action1_list_missing_updates` output shape (organization/limit arguments with a count) is removed.
+
 ### Security
 
 - Upgrade busybox in the container image to 1.38.0-r13 or later (`apk upgrade --no-cache busybox busybox-binsh` in the runtime stage). This clears CVE-2026-124747 (high), CVE-2026-38753 and CVE-2026-38755 (medium), and CVE-2025-60876 (low), which the `node:26-alpine` base still ships as busybox 1.38.0-r9.

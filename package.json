@@ -9,7 +9,8 @@
     "action1-mcp": "./dist/index.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "NOTICE"
   ],
   "scripts": {
     "build": "tsc",

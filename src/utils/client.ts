@@ -56,12 +56,28 @@ export function getCredentials(): Action1Credentials | null {
   return { apiKey, secret, region, defaultOrgId };
 }
 
-const clientCache = new Map<string, Action1Client>();
+// Cached OAuth state is keyed by API key and region only. The default organization is request
+// scope, not credential identity: gateway requests can share an API key and region but carry
+// different X-Action1-Default-Org-Id values, so each call gets a view bound to its own default.
+const clientCache = new Map<string, CachedClient>();
+
+interface CachedClient {
+  client: Action1Client;
+  secret: string;
+}
 
 function credentialKey(creds: Action1Credentials): string {
   return `${creds.apiKey}:${creds.region}`;
 }
 
+/**
+ * Return an Action1 client for the current request's credentials (gateway headers via
+ * AsyncLocalStorage, else environment variables). The underlying client, and its OAuth token, is
+ * cached per API key and region. The returned client resolves a missing organization from the
+ * current request's default organization, never from an earlier request that shared the cache
+ * entry. A changed secret replaces the cached client.
+ * @throws If no credentials are configured.
+ */
 export function getClient(): Action1Client {
   const creds = getCredentials();
   if (!creds) {
@@ -71,15 +87,31 @@ export function getClient(): Action1Client {
     );
   }
   const key = credentialKey(creds);
-  let client = clientCache.get(key);
-  if (!client) {
-    client = new Action1Client({
-      apiKey: creds.apiKey,
+  let cached = clientCache.get(key);
+  if (!cached || cached.secret !== creds.secret) {
+    cached = {
+      client: new Action1Client({ apiKey: creds.apiKey, secret: creds.secret, region: creds.region }),
       secret: creds.secret,
-      region: creds.region,
-      defaultOrgId: creds.defaultOrgId,
-    });
-    clientCache.set(key, client);
+    };
+    clientCache.set(key, cached);
   }
-  return client;
+  const client = cached.client;
+  const defaultOrgId = creds.defaultOrgId;
+  return new Proxy(client, {
+    get(target, prop, receiver) {
+      if (prop === "organizationId") {
+        return (orgId?: string) => {
+          const id = orgId ?? defaultOrgId;
+          if (!id?.trim()) throw new Error("organization_id is required (no defaultOrgId configured)");
+          return id;
+        };
+      }
+      if (prop === "getConnectionInfo") {
+        return async () => ({ ...(await target.getConnectionInfo()), default_org_id: defaultOrgId ?? null });
+      }
+      // Read with the proxy as receiver so public methods run with `this` = proxy and reach the
+      // request-scoped organizationId above. Private fields are only touched inside those methods.
+      return Reflect.get(target, prop, receiver);
+    },
+  });
 }

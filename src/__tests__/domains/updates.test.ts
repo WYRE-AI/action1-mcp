@@ -9,7 +9,12 @@ describe("updates domain", () => {
 
   describe("tool registration (pre-flight)", () => {
     it("registers action1_list_missing_updates", () => {
-      expect(updatesHandler.tools.map((t) => t.name)).toEqual(["action1_list_missing_updates"]);
+      expect(updatesHandler.tools.map((t) => t.name)).toEqual([
+        "action1_list_missing_updates",
+        "action1_get_update_impact",
+        "action1_get_fleet_brief",
+        "action1_get_patch_readiness",
+      ]);
     });
   });
 

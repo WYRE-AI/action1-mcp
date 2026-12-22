@@ -37,7 +37,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { getDomainHandler, getAvailableDomains } from "./domains/index.js";
 import { registerResourceHandlers } from "./resources.js";
-import { isDomainName } from "./utils/types.js";
+import { isDomainName, readOnly } from "./utils/types.js";
 import {
   cleanCredential,
   runWithCredentials,
@@ -48,6 +48,7 @@ import { verifyS2sHeader, S2S_HEADER } from "./s2s-verify.js";
 
 const navigateTool: Tool = {
   name: "action1_navigate",
+  annotations: readOnly,
   description:
     "Discover available Action1 tools by domain. All tools are callable at any time — this is a help/discovery aid.",
   inputSchema: {
@@ -58,14 +59,20 @@ const navigateTool: Tool = {
         enum: getAvailableDomains(),
         description:
           "endpoints (device inventory), organizations (multi-tenant MSP), " +
-          "policies (automation visibility), updates (missing patches).",
+          "policies, updates (patching and fleet), connection (info and search), " +
+          "vulnerabilities, reports, automations, audit.",
       },
     },
     required: ["domain"],
   },
 };
 
-async function listAllTools(): Promise<Tool[]> {
+/**
+ * List every tool the server exposes: `action1_navigate` followed by each domain's tools in
+ * {@link domains} order. Loads domain handlers on demand.
+ * @throws If a domain module fails to load.
+ */
+export async function listAllTools(): Promise<Tool[]> {
   const tools: Tool[] = [navigateTool];
   for (const d of getAvailableDomains()) {
     const handler = await getDomainHandler(d);
